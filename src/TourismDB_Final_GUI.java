@@ -2,7 +2,12 @@
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.*;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Vector;
 
 public class TourismDB_Final_GUI extends JFrame {
@@ -38,10 +43,26 @@ public class TourismDB_Final_GUI extends JFrame {
 
     private void connectAndShowMainMenu() {
         try {
-            String url = "jdbc:oracle:thin:@localhost:1521/XEPDB1";
-            String user = "your_username";
-            String pass = JOptionPane.showInputDialog(this, "Enter your Oracle password:", "Login",
-                    JOptionPane.PLAIN_MESSAGE);
+            JTextField urlField = new JTextField("jdbc:oracle:thin:@localhost:1521/XEPDB1", 30);
+            JTextField userField = new JTextField(30);
+            JPasswordField passField = new JPasswordField(30);
+
+            JPanel form = new JPanel(new GridLayout(0, 1));
+            form.add(new JLabel("Database URL:"));
+            form.add(urlField);
+            form.add(new JLabel("Username:"));
+            form.add(userField);
+            form.add(new JLabel("Password:"));
+            form.add(passField);
+
+            int result = JOptionPane.showConfirmDialog(this, form, "Login",
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+            if (result != JOptionPane.OK_OPTION)
+                System.exit(0);
+
+            String url = urlField.getText().trim();
+            String user = userField.getText().trim();
+            String pass = new String(passField.getPassword());
             conn = DriverManager.getConnection(url, user, pass);
             log("Connected successfully!");
             showMainMenu();
@@ -62,7 +83,7 @@ public class TourismDB_Final_GUI extends JFrame {
 
         for (String opt : options) {
             JButton btn = createMenuButton(opt);
-            btn.addActionListener(e -> handleMainMenu(opt.charAt(0) + ""));
+            btn.addActionListener(e -> handleMainMenu(opt.substring(0, opt.indexOf('.'))));
             menu.add(Box.createVerticalStrut(20));
             menu.add(btn);
         }
@@ -140,6 +161,16 @@ public class TourismDB_Final_GUI extends JFrame {
 
     // Make New Customer
     private void insertCustomer(String id, String name, String address, String email, String phone, String dob) {
+        java.sql.Date birthDate = null;
+        if (!dob.trim().isEmpty()) {
+            try {
+                birthDate = java.sql.Date.valueOf(dob.trim());
+            } catch (IllegalArgumentException e) {
+                JOptionPane.showMessageDialog(this, "Invalid date format.\nUse YYYY-MM-DD.");
+                return;
+            }
+        }
+
         String sql = "INSERT INTO Customer (CustomerID, Name, Address, Email, PhoneNumber, DateOfBirth) VALUES (?, ?, ?, ?, ?, ?)";
 
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -148,7 +179,7 @@ public class TourismDB_Final_GUI extends JFrame {
             ps.setString(3, address);
             ps.setString(4, email);
             ps.setString(5, phone);
-            ps.setString(6, dob);
+            ps.setDate(6, birthDate);
 
             ps.executeUpdate();
             log("Customer added successfully: " + name);
@@ -676,15 +707,60 @@ public class TourismDB_Final_GUI extends JFrame {
     }
 
     private void dropTables() {
-        log("Dropping tables...");
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                "This deletes every table and all of its data. Continue?",
+                "Confirm Drop",
+                JOptionPane.YES_NO_OPTION);
+        if (confirm != JOptionPane.YES_OPTION) {
+            log("Drop cancelled.");
+            return;
+        }
+        runScript("drop_tables.sql", "Tables dropped.");
     }
 
     private void createTables() {
-        log("Creating tables...");
+        runScript("create_tables.sql", "Tables created.");
     }
 
     private void populateTables() {
-        log("Populating with sample data...");
+        runScript("sample_data.sql", "Sample data added.");
+    }
+
+    // Runs every statement in one of the files in the sql folder, stopping at the first error
+    private void runScript(String fileName, String doneMessage) {
+        try (Statement s = conn.createStatement()) {
+            for (String sql : readStatements(Path.of("sql", fileName))) {
+                try {
+                    s.executeUpdate(sql);
+                } catch (SQLException e) {
+                    // ORA-00942: the table does not exist, so there is nothing to drop
+                    if (!(sql.startsWith("DROP TABLE") && e.getErrorCode() == 942))
+                        throw e;
+                }
+            }
+            log(doneMessage);
+        } catch (IOException e) {
+            log("Cannot read " + e.getMessage() + ". Start the program from the project folder.");
+        } catch (SQLException e) {
+            log(fileName + " failed: " + e.getMessage());
+            JOptionPane.showMessageDialog(this, fileName + " failed:\n" + e.getMessage());
+        }
+    }
+
+    // Splits a SQL file into statements, skipping comment lines
+    private static List<String> readStatements(Path file) throws IOException {
+        StringBuilder text = new StringBuilder();
+        for (String line : Files.readAllLines(file)) {
+            if (!line.trim().startsWith("--"))
+                text.append(line).append("\n");
+        }
+        List<String> statements = new ArrayList<>();
+        for (String sql : text.toString().split(";")) {
+            if (!sql.isBlank())
+                statements.add(sql.trim());
+        }
+        return statements;
     }
 
     private void log(String msg) {
